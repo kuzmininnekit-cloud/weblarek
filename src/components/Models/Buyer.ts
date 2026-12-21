@@ -1,18 +1,23 @@
 import type { IBuyer, TBuyerErrors } from '../../types';
 
+const initialData: IBuyer = { payment: null, address: '', email: '', phone: '' };
+
 export class Buyer {
-    private data: Partial<IBuyer> = {};
+    private data: IBuyer = { ...initialData };
 
     setData(data: Partial<IBuyer>): void {
-        this.data = { ...this.data, ...data };
+        if (data.payment !== undefined) this.data.payment = data.payment;
+        if (data.address !== undefined) this.data.address = data.address;
+        if (data.email !== undefined) this.data.email = data.email;
+        if (data.phone !== undefined) this.data.phone = data.phone;
     }
 
-    getData(): Partial<IBuyer> {
+    getData(): IBuyer {
         return { ...this.data };
     }
 
     clear(): void {
-        this.data = {};
+        this.data = { ...initialData };
     }
 
     validate(): TBuyerErrors {
@@ -22,9 +27,9 @@ export class Buyer {
         if (payment !== 'card' && payment !== 'cash') {
             errors.payment = 'Выберите способ оплаты';
         }
-        if (!address?.trim()) errors.address = 'Укажите адрес доставки';
-        if (!email?.trim()) errors.email = 'Укажите электронную почту';
-        if (!phone?.trim()) errors.phone = 'Укажите телефон';
+        if (!address.trim()) errors.address = 'Укажите адрес доставки';
+        if (!email.trim()) errors.email = 'Укажите электронную почту';
+        if (!phone.trim()) errors.phone = 'Укажите телефон';
 
         return errors;
     }
