@@ -1,66 +1,171 @@
 import './scss/styles.scss';
 import { Api } from './components/base/Api';
+import { EventEmitter } from './components/base/Events';
 import { WebLarekApi } from './components/api/WebLarekApi';
-import { API_URL } from './utils/constants';
 import { ProductCatalog } from './components/Models/ProductCatalog';
 import { Basket } from './components/Models/Basket';
 import { Buyer } from './components/Models/Buyer';
-import { apiProducts } from './utils/data';
+import { Header } from './components/View/Header';
+import { Gallery } from './components/View/Gallery';
+import { Modal } from './components/View/Modal';
+import { CatalogCard } from './components/View/CatalogCard';
+import { PreviewCard } from './components/View/PreviewCard';
+import { BasketCard } from './components/View/BasketCard';
+import { BasketView } from './components/View/BasketView';
+import { OrderForm } from './components/View/OrderForm';
+import { ContactsForm } from './components/View/ContactsForm';
+import { Success } from './components/View/Success';
+import type { IBuyer, IProduct, TProductEvent, IForm } from './types';
+import { API_URL, CDN_URL } from './utils/constants';
+import { cloneTemplate, ensureElement } from './utils/utils';
 
-if (import.meta.env.DEV) {
-    const testCatalog = new ProductCatalog();
-    const basket = new Basket();
-    const buyer = new Buyer();
-    const [first, second, unavailable] = apiProducts.items;
+const events = new EventEmitter();
+const shopApi = new WebLarekApi(new Api(API_URL));
+const catalog = new ProductCatalog(events);
+const basket = new Basket(events);
+const buyer = new Buyer(events);
 
-    console.group('Каталог');
-    testCatalog.setProducts(apiProducts.items);
-    console.log('Все товары', testCatalog.getProducts());
-    console.log('Поиск по ID первого товара', testCatalog.getProductById(first.id));
-    console.log('Поиск неизвестного ID', testCatalog.getProductById('missing'));
-    testCatalog.setSelectedProduct(second);
-    console.log('Выбран второй товар', testCatalog.getSelectedProduct());
-    testCatalog.setSelectedProduct(null);
-    console.log('Выбор сброшен', testCatalog.getSelectedProduct());
-    console.groupEnd();
+const header = new Header(ensureElement('.header'), events);
+const gallery = new Gallery(ensureElement('.gallery'));
+const modal = new Modal(ensureElement('#modal-container'), events);
+const catalogTemplate = ensureElement<HTMLTemplateElement>('#card-catalog');
+const basketTemplate = ensureElement<HTMLTemplateElement>('#card-basket');
+const preview = new PreviewCard(cloneTemplate('#card-preview'), events);
+const basketView = new BasketView(cloneTemplate('#basket'), events);
+const orderForm = new OrderForm(cloneTemplate<HTMLFormElement>('#order'), events);
+const contactsForm = new ContactsForm(cloneTemplate<HTMLFormElement>('#contacts'), events);
+const success = new Success(cloneTemplate('#success'), events);
+let submitting = false;
 
-    console.group('Корзина');
-    basket.addItem(first);
-    basket.addItem(second);
-    console.log('Добавлены два товара', basket.getItems());
-    basket.addItem(first);
-    basket.addItem(unavailable);
-    console.log('Количество после попытки добавить дубликат и товар без цены', basket.getCount());
-    console.log('Общая стоимость', basket.getTotal());
-    console.log('Первый товар в корзине', basket.hasItem(first.id));
-    basket.removeItem(first);
-    console.log('Первый товар в корзине после удаления', basket.hasItem(first.id));
-    console.log('Оставшиеся товары', basket.getItems());
-    basket.clear();
-    console.log('После очистки — товары, количество и сумма', basket.getItems(), basket.getCount(), basket.getTotal());
-    console.groupEnd();
-
-    console.group('Покупатель');
-    console.log('Ошибки пустой формы', buyer.validate());
-    buyer.setData({ payment: 'card', address: 'ул. Ленина, 10' });
-    console.log('Данные первого шага', buyer.getData());
-    console.log('Осталось заполнить контакты', buyer.validate());
-    buyer.setData({ phone: '+79991234567', email: '   ' });
-    console.log('Почта из пробелов', buyer.validate());
-    buyer.setData({ email: 'buyer@example.com' });
-    console.log('Все данные после обновления почты', buyer.getData());
-    console.log('Ошибки заполненной формы', buyer.validate());
-    buyer.clear();
-    console.log('Данные после очистки', buyer.getData());
-    console.groupEnd();
+function openModal(content: HTMLElement): void {
+    modal.render({ content });
+    modal.open();
 }
 
-const catalog = new ProductCatalog();
-const shopApi = new WebLarekApi(new Api(API_URL));
+function closeModal(): void {
+    if (catalog.getSelectedProduct()) {
+        catalog.setSelectedProduct(null);
+    } else {
+        modal.close();
+    }
+}
+
+function prepareCardData({ id, title, price, image, category }: IProduct) {
+    return { id, title, price, image: CDN_URL + image, category };
+}
+
+events.on('catalog:changed', () => {
+    const items = catalog.getProducts().map(product => {
+        const card = new CatalogCard(cloneTemplate(catalogTemplate), events);
+        return card.render(prepareCardData(product));
+    });
+    gallery.render({ items });
+});
+
+events.on<TProductEvent>('card:select', ({ id }) => {
+    const product = catalog.getProductById(id);
+    if (product && !submitting) catalog.setSelectedProduct(product);
+});
+
+events.on('product:selected', () => {
+    const product = catalog.getSelectedProduct();
+    if (!product) {
+        modal.close();
+        return;
+    }
+
+    const action = product.price === null ? 'unavailable'
+        : basket.hasItem(product.id) ? 'remove' : 'buy';
+    openModal(preview.render({ ...prepareCardData(product), description: product.description, action }));
+});
+
+events.on<TProductEvent>('preview:action', ({ id }) => {
+    const product = catalog.getSelectedProduct();
+    if (!product || product.id !== id || product.price === null || submitting) return;
+
+    if (basket.hasItem(id)) {
+        basket.removeItem(product);
+    } else {
+        basket.addItem(product);
+    }
+    catalog.setSelectedProduct(null);
+});
+
+events.on('basket:changed', () => {
+    header.render({ counter: basket.getCount() });
+    const items = basket.getItems().map(({ id, title, price }, index) => {
+        const row = new BasketCard(cloneTemplate(basketTemplate), events);
+        return row.render({ id, title, price, index: index + 1 });
+    });
+    basketView.render({ items, total: basket.getTotal() });
+});
+
+events.on('basket:open', () => openModal(basketView.render()));
+
+events.on<TProductEvent>('basket:remove', ({ id }) => {
+    const product = catalog.getProductById(id);
+    if (product && !submitting) basket.removeItem(product);
+});
+
+function buildFormState(...messages: (string | undefined)[]): IForm {
+    const errors = messages.filter((message): message is string => Boolean(message));
+    return { errors, valid: errors.length === 0 };
+}
+
+events.on('order:open', () => {
+    if (!basket.getCount() || submitting) return;
+    const { payment, address } = buyer.getData();
+    const errors = buyer.validate();
+    openModal(orderForm.render({ payment, address, ...buildFormState(errors.payment, errors.address) }));
+});
+
+events.on<Partial<IBuyer>>('buyer:change', data => buyer.setData(data));
+
+events.on('buyer:changed', () => {
+    const errors = buyer.validate();
+    orderForm.render({ payment: buyer.getData().payment, ...buildFormState(errors.payment, errors.address) });
+    contactsForm.render(buildFormState(errors.email, errors.phone));
+});
+
+function openContacts(message?: string): void {
+    const { email, phone } = buyer.getData();
+    const errors = buyer.validate();
+    const state = buildFormState(errors.email, errors.phone);
+    if (message) state.errors.push(message);
+    openModal(contactsForm.render({ email, phone, ...state }));
+}
+
+events.on('order:submit', () => {
+    const errors = buyer.validate();
+    if (!errors.payment && !errors.address && basket.getCount()) openContacts();
+});
+
+events.on('contacts:submit', async () => {
+    const data = buyer.getData();
+    if (submitting || !data.payment || !basket.getCount() || Object.keys(buyer.validate()).length) return;
+
+    submitting = true;
+    try {
+        const result = await shopApi.createOrder({
+            ...data,
+            payment: data.payment,
+            items: basket.getItems().map(product => product.id),
+            total: basket.getTotal(),
+        });
+        basket.clear();
+        buyer.clear();
+        openModal(success.render({ total: result.total }));
+    } catch (error) {
+        console.error('Не удалось оформить заказ', error);
+        openContacts('Не удалось оформить заказ. Попробуйте ещё раз.');
+    } finally {
+        submitting = false;
+    }
+});
+
+events.on('modal:close', closeModal);
+events.on('success:close', closeModal);
 
 shopApi.getProducts()
-    .then(({ items }) => {
-        catalog.setProducts(items);
-        console.log('Каталог с сервера', catalog.getProducts());
-    })
+    .then(({ items }) => catalog.setProducts(items))
     .catch(error => console.error('Не удалось загрузить каталог', error));

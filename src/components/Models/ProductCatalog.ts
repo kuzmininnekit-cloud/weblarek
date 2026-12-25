@@ -1,11 +1,15 @@
 import type { IProduct } from '../../types';
+import type { IEvents } from '../base/Events';
 
 export class ProductCatalog {
     private products: IProduct[] = [];
     private selectedProduct: IProduct | null = null;
 
+    constructor(private readonly events: IEvents) {}
+
     setProducts(products: IProduct[]): void {
         this.products = [...products];
+        this.events.emit('catalog:changed');
     }
 
     getProducts(): IProduct[] {
@@ -18,6 +22,7 @@ export class ProductCatalog {
 
     setSelectedProduct(product: IProduct | null): void {
         this.selectedProduct = product;
+        this.events.emit('product:selected');
     }
 
     getSelectedProduct(): IProduct | null {

@@ -40,3 +40,22 @@ export interface IApi {
     get<T extends object>(uri: string): Promise<T>;
     post<T extends object>(uri: string, data: object, method?: ApiPostMethods): Promise<T>;
 }
+
+export type ICard = Pick<IProduct, 'id' | 'title' | 'price'>;
+export type IImageCard = Pick<IProduct, 'category' | 'image'>;
+export type TProductEvent = Pick<IProduct, 'id'>;
+
+export interface IPreviewCard extends IImageCard {
+    description: string;
+    action: 'buy' | 'remove' | 'unavailable';
+}
+
+export interface IBasketView {
+    items: HTMLElement[];
+    total: number;
+}
+
+export interface IForm {
+    valid: boolean;
+    errors: string[];
+}
